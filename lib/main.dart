@@ -9,6 +9,7 @@ import 'services/audio_input_service.dart';
 import 'widgets/input_selection_widget.dart';
 import 'widgets/wavelet_visualizer.dart';
 import 'widgets/debug_data_widget.dart';
+import 'utils/logger.dart';
 
 void main() {
   // Enable better error reporting
@@ -96,7 +97,8 @@ class AudioPlayerProvider extends ChangeNotifier {
       
       _currentFilePath = filePath;
       notifyListeners();
-    } catch (e) {
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'AudioPlayerProvider.loadFile');
       _errorMessage = 'Failed to load audio file: $e';
       _audioInput = null;
       _currentFilePath = null;
@@ -125,7 +127,8 @@ class AudioPlayerProvider extends ChangeNotifier {
       
       _currentFilePath = fileName;
       notifyListeners();
-    } catch (e) {
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'AudioPlayerProvider.loadBytes');
       _errorMessage = 'Failed to load audio file: $e';
       _audioInput = null;
       _currentFilePath = null;
@@ -154,7 +157,8 @@ class AudioPlayerProvider extends ChangeNotifier {
       
       _currentFilePath = 'Microphone';
       notifyListeners();
-    } catch (e) {
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'AudioPlayerProvider.loadMicrophone');
       _errorMessage = 'Failed to start microphone: $e';
       _audioInput = null;
       _currentFilePath = null;
@@ -199,13 +203,9 @@ class AudioPlayerProvider extends ChangeNotifier {
           }
         }
       },
-      onError: (error) {
+      onError: (error, stackTrace) {
         _errorMessage = 'Audio stream error: $error';
-        if (kDebugMode) {
-          debugPrint('═══════════════════════════════════════════════════════════');
-          debugPrint('Pipeline stream error: $error');
-          debugPrint('═══════════════════════════════════════════════════════════');
-        }
+        Logger.logCatch(error, stackTrace, context: 'AudioPlayerProvider._connectSourceToPipeline.onError');
         notifyListeners();
       },
       onDone: () {
@@ -239,7 +239,8 @@ class AudioPlayerProvider extends ChangeNotifier {
       await _audioInput!.start();
       _isPlaying = true;
       notifyListeners();
-    } catch (e) {
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'AudioPlayerProvider.start');
       _errorMessage = 'Failed to start playback: $e';
       _isPlaying = false;
       notifyListeners();
@@ -253,7 +254,8 @@ class AudioPlayerProvider extends ChangeNotifier {
       await _audioInput!.stop();
       _isPlaying = false;
       notifyListeners();
-    } catch (e) {
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'AudioPlayerProvider.stop');
       _errorMessage = 'Error stopping playback: $e';
       notifyListeners();
     }

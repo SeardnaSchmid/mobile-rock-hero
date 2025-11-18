@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_recorder/flutter_recorder.dart';
 import '../models/audio_sample.dart';
+import '../utils/logger.dart';
 import 'audio_input_service.dart';
 
 /// Microphone-based audio input implementation
@@ -49,10 +50,7 @@ class MicrophoneAudioInput implements AudioInputService {
         debugPrint('MicrophoneAudioInput: Initialized with sample rate $_sampleRate Hz');
       }
     } catch (e, stackTrace) {
-      if (kDebugMode) {
-        debugPrint('MicrophoneAudioInput: Initialization error: $e');
-        debugPrint('Stack trace: $stackTrace');
-      }
+      Logger.logCatch(e, stackTrace, context: 'MicrophoneAudioInput._initialize');
       _isInitialized = false;
       rethrow;
     }
@@ -112,10 +110,8 @@ class MicrophoneAudioInput implements AudioInputService {
       if (kDebugMode) {
         debugPrint('MicrophoneAudioInput: Started streaming');
       }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('MicrophoneAudioInput: Start error: $e');
-      }
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'MicrophoneAudioInput.start');
       _isActive = false;
       rethrow;
     }
@@ -141,10 +137,8 @@ class MicrophoneAudioInput implements AudioInputService {
       if (kDebugMode) {
         debugPrint('MicrophoneAudioInput: Stopped');
       }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('MicrophoneAudioInput: Stop error: $e');
-      }
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'MicrophoneAudioInput.stop');
       _isActive = false;
     }
   }
@@ -158,10 +152,8 @@ class MicrophoneAudioInput implements AudioInputService {
       try {
         // Note: flutter_recorder doesn't have explicit dispose, but we can reset
         _isInitialized = false;
-      } catch (e) {
-        if (kDebugMode) {
-          debugPrint('MicrophoneAudioInput: Dispose error: $e');
-        }
+      } catch (e, stackTrace) {
+        Logger.logCatch(e, stackTrace, context: 'MicrophoneAudioInput.dispose');
       }
     }
     

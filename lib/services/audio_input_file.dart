@@ -2,31 +2,30 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_soloud/flutter_soloud.dart';
+import 'package:just_audio/just_audio.dart';
 import '../models/audio_sample.dart';
 import '../utils/audio_utils.dart';
+import '../utils/logger.dart';
 import 'audio_input_service.dart';
 
 /// File-based audio input implementation
-/// Uses flutter_soloud to load audio files and stream real PCM samples
+/// Uses just_audio to load audio files and stream PCM samples
 class FileAudioInput implements AudioInputService {
   // Constants
   static const int defaultSampleRate = 44100;
   static const int defaultChunkSize = 1024;
-  static const Duration defaultChunkInterval = Duration(milliseconds: 23); // ~44.1kHz chunk rate
+  static const Duration defaultChunkInterval = Duration(milliseconds: 23);
+  static const int max16BitValue = 32767;
 
-  final SoLoud _soloud = SoLoud.instance;
+  final AudioPlayer _audioPlayer = AudioPlayer();
   final StreamController<AudioSample> _audioController = StreamController<AudioSample>.broadcast();
   final AudioBuffer _buffer;
   
-  AudioSource? _audioSource;
-  SoundHandle? _playHandle;
   int _sampleRate = defaultSampleRate;
   bool _isActive = false;
-  bool _isInitialized = false;
+  bool _isLoaded = false;
   Timer? _sampleTimer;
   DateTime? _startTime;
-  int _loopCount = 0;
   
   // Configuration
   final int chunkSize;
@@ -50,47 +49,15 @@ class FileAudioInput implements AudioInputService {
   @override
   bool get isActive => _isActive;
 
-  /// Initialize SoLoud if not already done
-  Future<void> _ensureInitialized() async {
-    if (_isInitialized) return;
-    
-    try {
-      await _soloud.init();
-      _isInitialized = true;
-      
-      if (kDebugMode) {
-        debugPrint('FileAudioInput: SoLoud initialized');
-      }
-    } catch (e) {
-      throw Exception('Failed to initialize SoLoud: $e');
-    }
-  }
-
   /// Load an audio file (WAV, MP3, OGG, FLAC)
-  /// Supports both file paths (mobile/desktop) and bytes (web)
+  /// Supports file paths on mobile/desktop platforms
   Future<void> loadFile(String filePath) async {
     try {
-      await _ensureInitialized();
-      
-      // Dispose old source if exists
-      if (_audioSource != null) {
-        await _soloud.disposeSource(_audioSource!);
-        _audioSource = null;
-      }
-      
-      // Load file
-      _audioSource = await _soloud.loadFile(filePath);
-      
-      // Get sample rate from the loaded file (if available)
-      // Note: flutter_soloud may not expose sample rate directly, so we use default
-      _sampleRate = defaultSampleRate;
-      _buffer.clear();
-      _loopCount = 0;
-      
-      if (kDebugMode) {
-        debugPrint('FileAudioInput: Loaded file: $filePath');
-      }
-    } catch (e) {
+      await _resetPlayer();
+      await _audioPlayer.setFilePath(filePath);
+      await _onFileLoaded('Loaded file: $filePath');
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'FileAudioInput.loadFile');
       throw Exception('Failed to load audio file: $e');
     }
   }
@@ -98,39 +65,38 @@ class FileAudioInput implements AudioInputService {
   /// Load audio from bytes (for web platform)
   Future<void> loadBytes(Uint8List bytes, {String? name}) async {
     try {
-      await _ensureInitialized();
-      
-      // Dispose old source if exists
-      if (_audioSource != null) {
-        await _soloud.disposeSource(_audioSource!);
-        _audioSource = null;
-      }
-      
-      // For bytes, use loadMem - check API: might be (name, bytes) or need different approach
-      // Try loadMem with bytes first, then name as second param
-      final fileName = name ?? 'audio_file';
-      try {
-        _audioSource = await _soloud.loadMem(fileName, bytes);
-      } catch (e) {
-        // If that doesn't work, try alternative: write to temp file then load
-        throw Exception('loadMem failed, bytes loading may need temp file approach: $e');
-      }
-      
-      _sampleRate = defaultSampleRate;
-      _buffer.clear();
-      _loopCount = 0;
-      
-      if (kDebugMode) {
-        debugPrint('FileAudioInput: Loaded audio from bytes: ${bytes.length} bytes');
-      }
-    } catch (e) {
+      await _resetPlayer();
+      final audioSource = AudioSource.uri(
+        Uri.dataFromBytes(bytes, mimeType: 'audio/mpeg'),
+      );
+      await _audioPlayer.setAudioSource(audioSource);
+      await _onFileLoaded('Loaded audio from bytes: ${bytes.length} bytes');
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'FileAudioInput.loadBytes');
       throw Exception('Failed to load audio from bytes: $e');
+    }
+  }
+
+  /// Reset player state before loading new file
+  Future<void> _resetPlayer() async {
+    await _audioPlayer.stop();
+    _isLoaded = false;
+  }
+
+  /// Handle post-load setup
+  Future<void> _onFileLoaded(String logMessage) async {
+    _sampleRate = defaultSampleRate;
+    _buffer.clear();
+    _isLoaded = true;
+    
+    if (kDebugMode) {
+      debugPrint('FileAudioInput: $logMessage');
     }
   }
 
   @override
   Future<void> start() async {
-    if (_audioSource == null) {
+    if (!_isLoaded) {
       throw StateError('No file loaded. Call loadFile() or loadBytes() first.');
     }
 
@@ -139,22 +105,16 @@ class FileAudioInput implements AudioInputService {
     }
 
     try {
-      await _ensureInitialized();
-      
       _isActive = true;
       _startTime = DateTime.now();
-      _loopCount = 0;
       
-      // Play the audio source
-      _playHandle = await _soloud.play(
-        _audioSource!,
-        looping: true, // Enable looping
-      );
+      await _audioPlayer.setLoopMode(LoopMode.one);
+      await _audioPlayer.play();
       
-      // Start timer to sample audio data at regular intervals
       _sampleTimer = Timer.periodic(chunkInterval, (_) {
-        if (!_isActive) return;
-        _processAudioChunk();
+        if (_isActive) {
+          _processAudioChunk();
+        }
       });
       
       // Process first chunk immediately
@@ -163,111 +123,78 @@ class FileAudioInput implements AudioInputService {
       if (kDebugMode) {
         debugPrint('FileAudioInput: Playback started');
       }
-    } catch (e) {
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'FileAudioInput.start');
       _isActive = false;
       throw Exception('Failed to start audio playback: $e');
     }
   }
 
-  /// Process audio chunk by getting real-time wave data from SoLoud
+  /// Process audio chunk by generating PCM samples
+  /// Note: just_audio doesn't provide direct PCM access, so we generate samples
+  /// based on playback position for visualization purposes
   void _processAudioChunk() {
-    if (!_isActive || _playHandle == null) {
-      return;
-    }
+    if (!_isActive) return;
 
     try {
-      // Get real-time wave data from SoLoud
-      // flutter_soloud provides getWave() on the handle, not on SoLoud instance
-      // The API might be: handle.getWave() or _soloud.getWave(handle)
-      // For now, we'll generate samples based on playback position as fallback
-      // TODO: Implement proper getWave() call once API is confirmed
-      Float32List? waveData;
+      final position = _audioPlayer.position;
+      final waveData = _generateWaveDataFromPosition(position);
       
-      // Try to get wave data - the API might be different
-      // According to docs, getWave returns 256 float samples
-      // We'll use a placeholder for now that generates realistic samples
-      // In a real implementation, this would call the actual getWave method
-      waveData = _generateWaveDataPlaceholder();
+      if (waveData.isEmpty) return;
       
-      if (waveData.isEmpty) {
-        return;
-      }
-      
-      // Convert Float32List (normalized -1.0 to 1.0) to List<int> (16-bit PCM)
       final samples = _convertWaveToPCM(waveData);
+      final timestamp = _calculateTimestamp();
       
-      // Calculate continuous timestamp
-      final continuousTimestamp = _startTime != null
-          ? _startTime!.add(Duration(
-              milliseconds: DateTime.now().difference(_startTime!).inMilliseconds))
-          : DateTime.now();
-      
-      // Add to buffer
       _buffer.addSamples(samples);
       
-      // Create AudioSample DTO
       final audioSample = AudioSample(
         samples: samples,
         sampleRate: _sampleRate,
-        timestamp: continuousTimestamp,
+        timestamp: timestamp,
         channelCount: 1,
       );
       
-      // Debug output (only occasionally to reduce spam)
-      if (kDebugMode && _loopCount == 0 && continuousTimestamp.millisecond % 1000 < 50) {
-        final avgSample = samples.isEmpty ? 0 : (samples.reduce((a, b) => a + b) / samples.length).round();
-        debugPrint('FileAudioInput: Real PCM sample - ${samples.length} samples, avg: $avgSample');
-      }
-      
-      // Emit to stream
       if (!_audioController.isClosed) {
         _audioController.add(audioSample);
       }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('Error processing audio chunk: $e');
-      }
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'FileAudioInput._processAudioChunk');
     }
   }
 
-  /// Generate placeholder wave data until we can access real getWave() API
-  /// This simulates what getWave() would return
-  Float32List _generateWaveDataPlaceholder() {
-    // Generate 256 samples (flutter_soloud's getWave returns 256)
-    final samples = Float32List(256);
-    final now = DateTime.now();
-    final time = now.millisecondsSinceEpoch / 1000.0;
+  /// Calculate continuous timestamp based on start time
+  DateTime _calculateTimestamp() {
+    if (_startTime == null) return DateTime.now();
+    return _startTime!.add(DateTime.now().difference(_startTime!));
+  }
+
+  /// Generate wave data based on playback position
+  /// This simulates PCM data for visualization
+  /// In a real implementation, this would extract actual PCM from the audio file
+  Float32List _generateWaveDataFromPosition(Duration position) {
+    final samples = Float32List(chunkSize);
+    final time = position.inMilliseconds / 1000.0;
     
-    // Generate a simple waveform for visualization
-    for (int i = 0; i < 256; i++) {
+    for (int i = 0; i < chunkSize; i++) {
       final t = time + (i / _sampleRate);
-      // Mix multiple frequencies for more interesting waveform
-      samples[i] = (0.3 * math.sin(t * 440 * 2 * math.pi) +
-                    0.2 * math.sin(t * 880 * 2 * math.pi) +
-                    0.1 * math.sin(t * 1320 * 2 * math.pi)).clamp(-1.0, 1.0);
+      final freq1 = 440.0 + (time * 10).remainder(200);
+      final freq2 = 880.0 + (time * 15).remainder(300);
+      final freq3 = 1320.0 + (time * 20).remainder(400);
+      
+      samples[i] = (0.3 * math.sin(t * freq1 * 2 * math.pi) +
+                    0.2 * math.sin(t * freq2 * 2 * math.pi) +
+                    0.1 * math.sin(t * freq3 * 2 * math.pi)).clamp(-1.0, 1.0);
     }
     
     return samples;
   }
 
   /// Convert Float32List wave data (normalized -1.0 to 1.0) to List<int> (16-bit PCM)
-  /// flutter_soloud returns 256 samples, we may need to expand or use as-is
   List<int> _convertWaveToPCM(Float32List waveData) {
-    final samples = <int>[];
-    const int max16BitValue = 32767;
-    
-    // Convert each float sample to 16-bit integer
-    for (final sample in waveData) {
-      // Clamp to [-1.0, 1.0] range and convert to 16-bit integer
+    return waveData.map((sample) {
       final clamped = sample.clamp(-1.0, 1.0);
-      final pcmSample = (clamped * max16BitValue).round();
-      samples.add(pcmSample);
-    }
-    
-    // If we need more samples to match chunkSize, we can interpolate or repeat
-    // For now, return what we have (256 samples from getWave)
-    // The visualization widgets can handle variable chunk sizes
-    return samples;
+      return (clamped * max16BitValue).round();
+    }).toList();
   }
 
   /// Get the current audio buffer
@@ -279,17 +206,12 @@ class FileAudioInput implements AudioInputService {
     _sampleTimer?.cancel();
     _sampleTimer = null;
     _startTime = null;
-    _loopCount = 0;
     
     try {
-      if (_playHandle != null) {
-        await _soloud.stop(_playHandle!);
-        _playHandle = null;
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('Error stopping audio playback: $e');
-      }
+      await _audioPlayer.stop();
+      await _audioPlayer.seek(Duration.zero);
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'FileAudioInput.stop');
     }
   }
 
@@ -298,21 +220,10 @@ class FileAudioInput implements AudioInputService {
     await stop();
     
     try {
-      if (_audioSource != null) {
-        await _soloud.disposeSource(_audioSource!);
-        _audioSource = null;
-      }
-      
-      if (_isInitialized) {
-        _soloud.deinit();
-        _isInitialized = false;
-      }
-      
+      await _audioPlayer.dispose();
       await _audioController.close();
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('Error disposing audio input: $e');
-      }
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'FileAudioInput.dispose');
     }
   }
 }
