@@ -1,121 +1,291 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:provider/provider.dart';
+import 'models/audio_sample.dart';
+import 'services/audio_input_file.dart';
+import 'services/audio_input_service.dart';
+import 'widgets/input_selection_widget.dart';
+import 'widgets/wavelet_visualizer.dart';
+import 'widgets/debug_data_widget.dart';
 
 void main() {
+  // Enable better error reporting
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    if (kDebugMode) {
+      debugPrint('═══════════════════════════════════════════════════════════');
+      debugPrint('ERROR: ${details.exception}');
+      debugPrint('STACK TRACE: ${details.stack}');
+      debugPrint('═══════════════════════════════════════════════════════════');
+    }
+  };
+  
+  // Handle async errors
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('═══════════════════════════════════════════════════════════');
+    debugPrint('ASYNC ERROR: $error');
+    debugPrint('STACK TRACE: $stack');
+    debugPrint('═══════════════════════════════════════════════════════════');
+    return true;
+  };
+  
   runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+    return ChangeNotifierProvider(
+      create: (_) => AudioPlayerProvider(),
+      child: MaterialApp(
+        title: 'Mobile Rock Hero',
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+          useMaterial3: true,
+        ),
+        home: const AudioVisualizerPage(),
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+class AudioPlayerProvider extends ChangeNotifier {
+  AudioInputService? _audioInput;
+  String? _currentFilePath;
+  bool _isPlaying = false;
+  String? _errorMessage;
+  
+  // Central pipeline stream - always exists, standing pipeline
+  final StreamController<AudioSample> _pipelineStream = 
+      StreamController<AudioSample>.broadcast();
+  
+  StreamSubscription<AudioSample>? _sourceSubscription;
 
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
+  // Public getter for the central pipeline stream
+  Stream<AudioSample> get audioStream => _pipelineStream.stream;
+  
+  AudioInputService? get audioInput => _audioInput;
+  String? get currentFilePath => _currentFilePath;
+  bool get isPlaying => _isPlaying;
+  String? get errorMessage => _errorMessage;
+  
+  // Get sample rate from current audio input (if any)
+  int get sampleRate => _audioInput?.sampleRate ?? 44100;
+  
+  // Get active status from current audio input (if any)
+  bool get isActive => _audioInput?.isActive ?? false;
 
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
+  Future<void> loadFile(String filePath) async {
+    try {
+      _errorMessage = null;
+      
+      // Disconnect old source from pipeline
+      await _sourceSubscription?.cancel();
+      await _audioInput?.dispose();
+      
+      // Create new audio source
+      _audioInput = FileAudioInput();
+      await (_audioInput as FileAudioInput).loadFile(filePath);
+      
+      // Connect source stream to central pipeline
+      _connectSourceToPipeline();
+      
+      _currentFilePath = filePath;
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = 'Failed to load audio file: $e';
+      _audioInput = null;
+      _currentFilePath = null;
+      notifyListeners();
+      rethrow;
+    }
+  }
 
-  final String title;
+  Future<void> loadBytes(List<int> bytes, String fileName) async {
+    try {
+      _errorMessage = null;
+      
+      // Disconnect old source from pipeline
+      await _sourceSubscription?.cancel();
+      await _audioInput?.dispose();
+      
+      // Create new audio source
+      _audioInput = FileAudioInput();
+      await (_audioInput as FileAudioInput).loadBytes(
+        Uint8List.fromList(bytes),
+        name: fileName,
+      );
+      
+      // Connect source stream to central pipeline
+      _connectSourceToPipeline();
+      
+      _currentFilePath = fileName;
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = 'Failed to load audio file: $e';
+      _audioInput = null;
+      _currentFilePath = null;
+      notifyListeners();
+      rethrow;
+    }
+  }
+  
+  /// Connect the current audio input source to the central pipeline stream
+  /// This forwards all AudioSample events from the source to the pipeline
+  void _connectSourceToPipeline() {
+    if (_audioInput == null) return;
+    
+    // Cancel any existing subscription
+    _sourceSubscription?.cancel();
+    
+    if (kDebugMode) {
+      debugPrint('═══════════════════════════════════════════════════════════');
+      debugPrint('Connecting source to pipeline...');
+      debugPrint('Source active: ${_audioInput!.isActive}');
+      debugPrint('Pipeline closed: ${_pipelineStream.isClosed}');
+      debugPrint('═══════════════════════════════════════════════════════════');
+    }
+    
+    // Subscribe to source stream and forward to pipeline
+    _sourceSubscription = _audioInput!.audioStream.listen(
+      (sample) {
+        if (kDebugMode && sample.timestamp.millisecond % 1000 < 50) {
+          debugPrint('Pipeline: Received sample, forwarding to pipeline (${sample.samples.length} samples)');
+        }
+        
+        // Forward sample to central pipeline
+        if (!_pipelineStream.isClosed) {
+          _pipelineStream.add(sample);
+          if (kDebugMode && sample.timestamp.millisecond % 1000 < 50) {
+            debugPrint('Pipeline: Sample forwarded successfully');
+          }
+        } else {
+          if (kDebugMode) {
+            debugPrint('⚠️ Pipeline: Stream is closed, cannot forward sample');
+          }
+        }
+      },
+      onError: (error) {
+        _errorMessage = 'Audio stream error: $error';
+        if (kDebugMode) {
+          debugPrint('═══════════════════════════════════════════════════════════');
+          debugPrint('Pipeline stream error: $error');
+          debugPrint('═══════════════════════════════════════════════════════════');
+        }
+        notifyListeners();
+      },
+      onDone: () {
+        if (kDebugMode) {
+          debugPrint('Audio source stream closed');
+        }
+      },
+      cancelOnError: false,
+    );
+    
+    if (kDebugMode) {
+      debugPrint('Source connected to pipeline. Subscription active: ${_sourceSubscription != null}');
+    }
+  }
 
-  @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
+  Future<void> start() async {
+    if (_audioInput == null) return;
+    
+    try {
+      _errorMessage = null;
+      
+      // Ensure source is connected to pipeline before starting
+      // This is a safety check in case connection wasn't established during load
+      if (_sourceSubscription == null || _sourceSubscription!.isPaused) {
+        if (kDebugMode) {
+          debugPrint('Reconnecting source to pipeline before start...');
+        }
+        _connectSourceToPipeline();
+      }
+      
+      await _audioInput!.start();
+      _isPlaying = true;
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = 'Failed to start playback: $e';
+      _isPlaying = false;
+      notifyListeners();
+    }
+  }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+  Future<void> stop() async {
+    if (_audioInput == null) return;
+    
+    try {
+      await _audioInput!.stop();
+      _isPlaying = false;
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = 'Error stopping playback: $e';
+      notifyListeners();
+    }
+  }
 
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
+  void clearError() {
+    _errorMessage = null;
+    notifyListeners();
   }
 
   @override
+  void dispose() {
+    _sourceSubscription?.cancel();
+    _audioInput?.dispose();
+    _pipelineStream.close();
+    super.dispose();
+  }
+}
+
+class AudioVisualizerPage extends StatefulWidget {
+  const AudioVisualizerPage({super.key});
+
+  @override
+  State<AudioVisualizerPage> createState() => _AudioVisualizerPageState();
+}
+
+class _AudioVisualizerPageState extends State<AudioVisualizerPage> {
+  @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: const Text('Mobile Rock Hero'),
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+      body: Consumer<AudioPlayerProvider>(
+        builder: (context, provider, _) {
+          return Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              children: [
+                // Input selection widget
+                const InputSelectionWidget(),
+                const SizedBox(height: 16),
+                // Wavelet visualization
+                Expanded(
+                  flex: 2,
+                  child: WaveletVisualizer(
+                    audioStream: provider.audioStream,
+                    height: 200,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // Live debug data
+                Expanded(
+                  flex: 1,
+                  child: DebugDataWidget(
+                    audioStream: provider.audioStream,
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+          );
+        },
       ),
     );
   }
