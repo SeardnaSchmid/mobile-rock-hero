@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import 'models/audio_sample.dart';
 import 'services/audio_input_file.dart';
+import 'services/audio_input_microphone.dart';
 import 'services/audio_input_service.dart';
 import 'widgets/input_selection_widget.dart';
 import 'widgets/wavelet_visualizer.dart';
@@ -128,6 +129,36 @@ class AudioPlayerProvider extends ChangeNotifier {
       _errorMessage = 'Failed to load audio file: $e';
       _audioInput = null;
       _currentFilePath = null;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> loadMicrophone() async {
+    try {
+      _errorMessage = null;
+      
+      // Disconnect old source from pipeline
+      await _sourceSubscription?.cancel();
+      await _audioInput?.dispose();
+      
+      // Create new microphone audio source
+      _audioInput = MicrophoneAudioInput();
+      
+      // Connect source stream to central pipeline
+      _connectSourceToPipeline();
+      
+      // Start microphone immediately
+      await _audioInput!.start();
+      _isPlaying = true;
+      
+      _currentFilePath = 'Microphone';
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = 'Failed to start microphone: $e';
+      _audioInput = null;
+      _currentFilePath = null;
+      _isPlaying = false;
       notifyListeners();
       rethrow;
     }

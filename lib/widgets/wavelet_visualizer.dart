@@ -99,7 +99,7 @@ class _WaveletPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (frequencies.isEmpty) {
       final paint = Paint()
-        ..color = Colors.blue.withOpacity(0.3)
+        ..color = Colors.blue.withValues(alpha: 0.3)
         ..strokeWidth = 1;
       canvas.drawLine(
         Offset(0, size.height / 2),

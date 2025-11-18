@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import '../main.dart';
 
@@ -16,6 +18,7 @@ class InputSelectionWidget extends StatelessWidget {
       );
 
       if (result != null) {
+        if (!context.mounted) return;
         final provider = context.read<AudioPlayerProvider>();
         final file = result.files.single;
         
@@ -35,11 +38,55 @@ class InputSelectionWidget extends StatelessWidget {
   }
 
   Future<void> _startMicrophone(BuildContext context) async {
-    // TODO: Implement microphone input (MS4)
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Microphone input coming soon (MS4)')),
-      );
+    if (!context.mounted) return;
+    
+    final provider = context.read<AudioPlayerProvider>();
+    
+    // If microphone is already active, stop it
+    if (provider.currentFilePath == 'Microphone' && provider.isPlaying) {
+      await provider.stop();
+      return;
+    }
+    
+    try {
+      // Request microphone permission
+      if (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS) {
+        final status = await Permission.microphone.request();
+        if (!status.isGranted) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Microphone permission denied'),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
+          return;
+        }
+      }
+      
+      // Load and start microphone
+      await provider.loadMicrophone();
+      
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Microphone started'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Microphone error: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 
@@ -77,6 +124,14 @@ class InputSelectionWidget extends StatelessWidget {
                   onPressed: () => _startMicrophone(context),
                   icon: const Icon(Icons.mic),
                   label: const Text('Mic'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: provider.currentFilePath == 'Microphone' && provider.isPlaying
+                        ? Colors.orange
+                        : null,
+                    foregroundColor: provider.currentFilePath == 'Microphone' && provider.isPlaying
+                        ? Colors.white
+                        : null,
+                  ),
                 ),
               ],
             ),

@@ -171,7 +171,7 @@ class _WaveformPainter extends CustomPainter {
     if (amplitudes.isEmpty) {
       // Draw a center line when no data
       final paint = Paint()
-        ..color = color.withOpacity(0.3)
+        ..color = color.withValues(alpha: 0.3)
         ..strokeWidth = 1;
       canvas.drawLine(
         Offset(0, size.height / 2),
