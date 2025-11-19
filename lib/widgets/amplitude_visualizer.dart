@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/audio_sample.dart';
+import '../config/visualization_config.dart';
 
 /// Widget that visualizes raw audio amplitude over time
 /// Displays a waveform showing audio samples
@@ -27,9 +28,6 @@ class AmplitudeVisualizer extends StatefulWidget {
 }
 
 class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
-  static const int max16BitSampleValue = 32767;
-  static const Duration maxDataDuration = Duration(seconds: 5);
-  
   final List<_TimestampedValue> _amplitudes = [];
   StreamSubscription<AudioSample>? _subscription;
 
@@ -67,18 +65,14 @@ class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
                   .reduce((a, b) => a + b) /
                   sample.samples.length;
               
-              // Normalize to 0-1 range (assuming 16-bit samples: -32768 to 32767)
-              // Apply gain multiplier to make visualization more visible
-              final normalized = ((avgAmplitude / max16BitSampleValue) * widget.gain).clamp(0.0, 1.0);
-              
-              // Add timestamped value
+              // Store raw amplitude value (not normalized yet)
               _amplitudes.add(_TimestampedValue(
-                value: normalized,
+                value: avgAmplitude,
                 timestamp: sample.timestamp,
               ));
               
-              // Remove data older than 5 seconds
-              final cutoffTime = sample.timestamp.subtract(maxDataDuration);
+              // Remove data older than configured duration
+              final cutoffTime = sample.timestamp.subtract(VisualizationConfig.dataDuration);
               _amplitudes.removeWhere((item) => item.timestamp.isBefore(cutoffTime));
               
               // Also enforce maxSamples limit as a fallback
@@ -88,7 +82,7 @@ class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
               
               // Debug output: Log visualization data (only every 10th sample to reduce spam)
               if (kDebugMode && _amplitudes.length % 10 == 0) {
-                debugPrint('AmplitudeVisualizer: ${_amplitudes.length} amplitudes, latest: ${normalized.toStringAsFixed(3)}');
+                debugPrint('AmplitudeVisualizer: ${_amplitudes.length} amplitudes, latest raw: ${avgAmplitude.toStringAsFixed(1)}');
               }
             } else {
               if (kDebugMode) {
@@ -143,8 +137,8 @@ class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
 
   @override
   Widget build(BuildContext context) {
-    // Extract values from timestamped data for painter
-    final amplitudesCopy = _amplitudes.map((item) => item.value).toList();
+    // Normalize amplitudes based on the last 4 seconds of data
+    final normalizedAmplitudes = _normalizeAmplitudes();
     
     return Container(
       height: widget.height,
@@ -154,13 +148,46 @@ class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
       ),
       child: CustomPaint(
         painter: _WaveformPainter(
-          amplitudes: amplitudesCopy,
+          amplitudes: normalizedAmplitudes,
           color: widget.color,
           gain: widget.gain,
         ),
         child: Container(),
       ),
     );
+  }
+  
+  /// Normalize amplitudes based on the last 4 seconds of data
+  /// Uses min-max normalization within the configured duration window
+  List<double> _normalizeAmplitudes() {
+    if (_amplitudes.isEmpty) return [];
+    
+    // Get data from the last 4 seconds
+    final now = _amplitudes.last.timestamp;
+    final cutoffTime = now.subtract(VisualizationConfig.dataDuration);
+    final recentData = _amplitudes
+        .where((item) => !item.timestamp.isBefore(cutoffTime))
+        .map((item) => item.value)
+        .toList();
+    
+    if (recentData.isEmpty) return [];
+    
+    // Find min and max in the normalization window
+    final minValue = recentData.reduce((a, b) => a < b ? a : b);
+    final maxValue = recentData.reduce((a, b) => a > b ? a : b);
+    final range = maxValue - minValue;
+    
+    // Normalize all amplitudes based on the 4-second window
+    return _amplitudes.map((item) {
+      if (range == 0) {
+        // If all values are the same, return 0.5 (middle)
+        return 0.5;
+      }
+      // Normalize to 0-1 range based on min/max from 4-second window
+      final normalized = ((item.value - minValue) / range).clamp(0.0, 1.0);
+      // Apply gain multiplier
+      return (normalized * widget.gain).clamp(0.0, 1.0);
+    }).toList();
   }
 }
 

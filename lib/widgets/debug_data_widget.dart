@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/audio_sample.dart';
+import '../config/visualization_config.dart';
 
 /// Live debug data widget showing raw DTOs streaming in
 class DebugDataWidget extends StatefulWidget {
@@ -16,8 +17,6 @@ class DebugDataWidget extends StatefulWidget {
 }
 
 class _DebugDataWidgetState extends State<DebugDataWidget> {
-  static const Duration maxDataDuration = Duration(seconds: 5);
-  
   final List<_TimestampedLogEntry> _logEntries = [];
   StreamSubscription<AudioSample>? _subscription;
   static const int maxEntries = 50;
@@ -36,8 +35,8 @@ class _DebugDataWidgetState extends State<DebugDataWidget> {
               timestamp: sample.timestamp,
             ));
             
-            // Remove data older than 5 seconds
-            final cutoffTime = sample.timestamp.subtract(maxDataDuration);
+            // Remove data older than configured duration
+            final cutoffTime = sample.timestamp.subtract(VisualizationConfig.dataDuration);
             _logEntries.removeWhere((item) => item.timestamp.isBefore(cutoffTime));
             
             // Also enforce max limit as a fallback
@@ -56,8 +55,8 @@ class _DebugDataWidgetState extends State<DebugDataWidget> {
               timestamp: DateTime.now(),
             ));
             
-            // Remove data older than 5 seconds
-            final cutoffTime = DateTime.now().subtract(maxDataDuration);
+            // Remove data older than configured duration
+            final cutoffTime = DateTime.now().subtract(VisualizationConfig.dataDuration);
             _logEntries.removeWhere((item) => item.timestamp.isBefore(cutoffTime));
             
             // Also enforce max limit as a fallback

@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'models/audio_sample.dart';
 import 'widgets/input_selection_widget.dart';
-import 'widgets/wavelet_visualizer.dart';
+import 'widgets/amplitude_visualizer.dart';
 import 'widgets/debug_data_widget.dart';
+import 'widgets/pitch_display_widget.dart';
 
 void main() {
   // Enable better error reporting
@@ -77,16 +78,22 @@ class _AudioVisualizerPageState extends State<AudioVisualizerPage> {
               onStreamChanged: _onStreamChanged,
             ),
             const SizedBox(height: 16),
-            // Wavelet visualization
+            // Pitch detection display
+            if (_audioStream != null)
+              PitchDisplayWidget(
+                audioStream: _audioStream!,
+              ),
+            if (_audioStream != null) const SizedBox(height: 16),
+            // Amplitude visualization
             Expanded(
               flex: 2,
               child: _audioStream != null
-                  ? WaveletVisualizer(
+                  ? AmplitudeVisualizer(
                       audioStream: _audioStream!,
                       height: 200,
                     )
                   : const Center(
-                      child: Text('Select an input source to start'),
+                      child: Text('Select microphone and start to begin'),
                     ),
             ),
             const SizedBox(height: 16),
