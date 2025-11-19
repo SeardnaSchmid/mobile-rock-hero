@@ -20,7 +20,9 @@ class WaveletVisualizer extends StatefulWidget {
 }
 
 class _WaveletVisualizerState extends State<WaveletVisualizer> {
-  final List<double> _frequencies = [];
+  static const Duration maxDataDuration = Duration(seconds: 5);
+  
+  final List<_TimestampedValue> _frequencies = [];
   StreamSubscription<AudioSample>? _subscription;
 
   void _subscribeToStream() {
@@ -40,9 +42,18 @@ class _WaveletVisualizerState extends State<WaveletVisualizer> {
             
             // Normalize to 0-1 range
             final normalized = (rms / 32767.0).clamp(0.0, 1.0);
-            _frequencies.add(normalized);
             
-            // Keep only recent samples
+            // Add timestamped value
+            _frequencies.add(_TimestampedValue(
+              value: normalized,
+              timestamp: sample.timestamp,
+            ));
+            
+            // Remove data older than 5 seconds
+            final cutoffTime = sample.timestamp.subtract(maxDataDuration);
+            _frequencies.removeWhere((item) => item.timestamp.isBefore(cutoffTime));
+            
+            // Also enforce max limit as a fallback
             if (_frequencies.length > 500) {
               _frequencies.removeAt(0);
             }
@@ -83,7 +94,7 @@ class _WaveletVisualizerState extends State<WaveletVisualizer> {
         borderRadius: BorderRadius.circular(8),
       ),
       child: CustomPaint(
-        painter: _WaveletPainter(frequencies: List.from(_frequencies)),
+        painter: _WaveletPainter(frequencies: _frequencies.map((item) => item.value).toList()),
         child: Container(),
       ),
     );
@@ -135,5 +146,16 @@ class _WaveletPainter extends CustomPainter {
   bool shouldRepaint(_WaveletPainter oldDelegate) {
     return oldDelegate.frequencies.length != frequencies.length;
   }
+}
+
+/// Helper class to store timestamped values
+class _TimestampedValue {
+  final double value;
+  final DateTime timestamp;
+
+  _TimestampedValue({
+    required this.value,
+    required this.timestamp,
+  });
 }
 

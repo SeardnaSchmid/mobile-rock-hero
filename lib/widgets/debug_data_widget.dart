@@ -16,7 +16,9 @@ class DebugDataWidget extends StatefulWidget {
 }
 
 class _DebugDataWidgetState extends State<DebugDataWidget> {
-  final List<String> _logEntries = [];
+  static const Duration maxDataDuration = Duration(seconds: 5);
+  
+  final List<_TimestampedLogEntry> _logEntries = [];
   StreamSubscription<AudioSample>? _subscription;
   static const int maxEntries = 50;
 
@@ -28,7 +30,17 @@ class _DebugDataWidgetState extends State<DebugDataWidget> {
       (sample) {
         if (mounted) {
           setState(() {
-            _logEntries.insert(0, sample.toString());
+            // Add timestamped log entry
+            _logEntries.insert(0, _TimestampedLogEntry(
+              message: sample.toString(),
+              timestamp: sample.timestamp,
+            ));
+            
+            // Remove data older than 5 seconds
+            final cutoffTime = sample.timestamp.subtract(maxDataDuration);
+            _logEntries.removeWhere((item) => item.timestamp.isBefore(cutoffTime));
+            
+            // Also enforce max limit as a fallback
             if (_logEntries.length > maxEntries) {
               _logEntries.removeLast();
             }
@@ -38,7 +50,17 @@ class _DebugDataWidgetState extends State<DebugDataWidget> {
       onError: (error) {
         if (mounted) {
           setState(() {
-            _logEntries.insert(0, 'ERROR: $error');
+            // Add timestamped error entry
+            _logEntries.insert(0, _TimestampedLogEntry(
+              message: 'ERROR: $error',
+              timestamp: DateTime.now(),
+            ));
+            
+            // Remove data older than 5 seconds
+            final cutoffTime = DateTime.now().subtract(maxDataDuration);
+            _logEntries.removeWhere((item) => item.timestamp.isBefore(cutoffTime));
+            
+            // Also enforce max limit as a fallback
             if (_logEntries.length > maxEntries) {
               _logEntries.removeLast();
             }
@@ -108,7 +130,7 @@ class _DebugDataWidgetState extends State<DebugDataWidget> {
                             vertical: 2.0,
                           ),
                           child: Text(
-                            _logEntries[index],
+                            _logEntries[index].message,
                             style: const TextStyle(
                               color: Colors.lightGreen,
                               fontSize: 11,
@@ -124,5 +146,16 @@ class _DebugDataWidgetState extends State<DebugDataWidget> {
       ),
     );
   }
+}
+
+/// Helper class to store timestamped log entries
+class _TimestampedLogEntry {
+  final String message;
+  final DateTime timestamp;
+
+  _TimestampedLogEntry({
+    required this.message,
+    required this.timestamp,
+  });
 }
 

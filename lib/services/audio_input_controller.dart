@@ -4,12 +4,13 @@ import 'package:flutter/foundation.dart';
 import '../models/audio_sample.dart';
 import '../services/audio_input_file.dart';
 import '../services/audio_input_microphone.dart';
+import '../services/audio_input_synthetic.dart';
 import '../services/audio_input_service.dart';
 import '../utils/logger.dart';
 
 /// Controller for managing audio input sources
 /// Encapsulates all audio input logic and state management
-enum InputChannel { file, microphone }
+enum InputChannel { file, microphone, synthetic }
 
 class AudioInputController {
   final StreamController<AudioSample> _streamController = 
@@ -20,9 +21,50 @@ class AudioInputController {
   InputChannel? _selectedChannel;
   bool _isPlaying = false;
 
+  // Synthetic audio configuration
+  List<double> _syntheticFrequencies = [440.0, 880.0, 1320.0];
+  List<double> _syntheticAmplitudes = [0.4, 0.3, 0.2];
+  double _syntheticNoiseLevel = 0.05;
+  bool _syntheticUseNoise = true;
+
   // State notifier for UI updates
   final ValueNotifier<bool> _isPlayingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<InputChannel?> _selectedChannelNotifier = ValueNotifier<InputChannel?>(null);
+  
+  // Getters for synthetic configuration
+  List<double> get syntheticFrequencies => List.unmodifiable(_syntheticFrequencies);
+  List<double> get syntheticAmplitudes => List.unmodifiable(_syntheticAmplitudes);
+  double get syntheticNoiseLevel => _syntheticNoiseLevel;
+  bool get syntheticUseNoise => _syntheticUseNoise;
+  
+  /// Update synthetic audio configuration
+  void updateSyntheticConfig({
+    List<double>? frequencies,
+    List<double>? amplitudes,
+    double? noiseLevel,
+    bool? useNoise,
+  }) {
+    if (frequencies != null) {
+      _syntheticFrequencies = List.from(frequencies);
+    }
+    if (amplitudes != null) {
+      _syntheticAmplitudes = List.from(amplitudes);
+    }
+    if (noiseLevel != null) {
+      _syntheticNoiseLevel = noiseLevel.clamp(0.0, 1.0);
+    }
+    if (useNoise != null) {
+      _syntheticUseNoise = useNoise;
+    }
+    
+    // If currently playing synthetic audio, restart with new config
+    if (_isPlaying && _selectedChannel == InputChannel.synthetic && _audioInput != null) {
+      // Restart with new configuration
+      stop().then((_) {
+        start();
+      });
+    }
+  }
 
   // Public getters
   Stream<AudioSample> get audioStream => _streamController.stream;
@@ -119,6 +161,21 @@ class AudioInputController {
     }
   }
 
+  /// Select synthetic/test input channel
+  /// Returns true if successful, false otherwise
+  Future<bool> selectSyntheticChannel() async {
+    try {
+      await _disposeCurrentInput();
+      _selectedChannel = InputChannel.synthetic;
+      _isPlaying = false;
+      _notifyStateChange();
+      return true;
+    } catch (e, stackTrace) {
+      Logger.logCatch(e, stackTrace, context: 'AudioInputController.selectSyntheticChannel');
+      return false;
+    }
+  }
+
   /// Start the selected input
   Future<bool> start() async {
     if (kDebugMode) {
@@ -150,6 +207,16 @@ class AudioInputController {
       } else if (_selectedChannel == InputChannel.microphone) {
         await _disposeCurrentInput();
         _audioInput = MicrophoneAudioInput();
+        await _audioInput!.start();
+        _connectSourceToPipeline();
+      } else if (_selectedChannel == InputChannel.synthetic) {
+        await _disposeCurrentInput();
+        _audioInput = SyntheticAudioInput(
+          frequencies: _syntheticFrequencies,
+          amplitudes: _syntheticAmplitudes,
+          noiseLevel: _syntheticNoiseLevel,
+          useNoise: _syntheticUseNoise,
+        );
         await _audioInput!.start();
         _connectSourceToPipeline();
       }

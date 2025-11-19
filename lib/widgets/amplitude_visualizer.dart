@@ -28,8 +28,9 @@ class AmplitudeVisualizer extends StatefulWidget {
 
 class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
   static const int max16BitSampleValue = 32767;
+  static const Duration maxDataDuration = Duration(seconds: 5);
   
-  final List<double> _amplitudes = [];
+  final List<_TimestampedValue> _amplitudes = [];
   StreamSubscription<AudioSample>? _subscription;
 
   void _subscribeToStream() {
@@ -70,16 +71,24 @@ class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
               // Apply gain multiplier to make visualization more visible
               final normalized = ((avgAmplitude / max16BitSampleValue) * widget.gain).clamp(0.0, 1.0);
               
+              // Add timestamped value
+              _amplitudes.add(_TimestampedValue(
+                value: normalized,
+                timestamp: sample.timestamp,
+              ));
+              
+              // Remove data older than 5 seconds
+              final cutoffTime = sample.timestamp.subtract(maxDataDuration);
+              _amplitudes.removeWhere((item) => item.timestamp.isBefore(cutoffTime));
+              
+              // Also enforce maxSamples limit as a fallback
+              if (_amplitudes.length > widget.maxSamples) {
+                _amplitudes.removeAt(0);
+              }
+              
               // Debug output: Log visualization data (only every 10th sample to reduce spam)
               if (kDebugMode && _amplitudes.length % 10 == 0) {
                 debugPrint('AmplitudeVisualizer: ${_amplitudes.length} amplitudes, latest: ${normalized.toStringAsFixed(3)}');
-              }
-              
-              _amplitudes.add(normalized);
-              
-              // Keep only the most recent samples
-              if (_amplitudes.length > widget.maxSamples) {
-                _amplitudes.removeAt(0);
               }
             } else {
               if (kDebugMode) {
@@ -134,8 +143,8 @@ class _AmplitudeVisualizerState extends State<AmplitudeVisualizer> {
 
   @override
   Widget build(BuildContext context) {
-    // Create a copy of amplitudes to ensure painter gets fresh data
-    final amplitudesCopy = List<double>.from(_amplitudes);
+    // Extract values from timestamped data for painter
+    final amplitudesCopy = _amplitudes.map((item) => item.value).toList();
     
     return Container(
       height: widget.height,
@@ -256,5 +265,16 @@ class _WaveformPainter extends CustomPainter {
     
     return oldDelegate.color != color || oldDelegate.gain != gain;
   }
+}
+
+/// Helper class to store timestamped values
+class _TimestampedValue {
+  final double value;
+  final DateTime timestamp;
+
+  _TimestampedValue({
+    required this.value,
+    required this.timestamp,
+  });
 }
 
