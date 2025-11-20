@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_recorder/flutter_recorder.dart';
 import '../models/audio_sample.dart';
@@ -18,7 +17,7 @@ class MicrophoneAudioInput implements AudioInputService {
   StreamSubscription<AudioDataContainer>? _dataSubscription;
   bool _isActive = false;
   bool _isInitialized = false;
-  int _sampleRate = defaultSampleRate;
+  final int _sampleRate;
 
   MicrophoneAudioInput({
     int? sampleRate,
@@ -77,13 +76,10 @@ class MicrophoneAudioInput implements AudioInputService {
         (AudioDataContainer data) {
           if (!_isActive) return;
           
-          // Convert Uint8List to List<int> (16-bit signed integers)
-          // PCM s16le format: 2 bytes per sample, little-endian
-          final samples = _convertToInt16List(data.rawData);
-          
-          // Create AudioSample DTO
+          // Create AudioSample DTO with raw bytes (no conversion needed)
+          // The samples will be computed lazily if needed
           final audioSample = AudioSample(
-            samples: samples,
+            rawBytes: data.rawData,
             sampleRate: _sampleRate,
             timestamp: DateTime.now(),
             channelCount: 1,
@@ -162,22 +158,6 @@ class MicrophoneAudioInput implements AudioInputService {
     if (kDebugMode) {
       debugPrint('MicrophoneAudioInput: Disposed');
     }
-  }
-
-  /// Convert Uint8List (PCM s16le bytes) to List<int> (16-bit signed integers)
-  /// PCM s16le: 2 bytes per sample, little-endian, signed 16-bit
-  List<int> _convertToInt16List(Uint8List bytes) {
-    final samples = <int>[];
-    final byteData = ByteData.view(bytes.buffer);
-    
-    // Process 2 bytes at a time (16-bit samples)
-    for (int i = 0; i < bytes.length - 1; i += 2) {
-      // Read as signed 16-bit little-endian
-      final sample = byteData.getInt16(i, Endian.little);
-      samples.add(sample);
-    }
-    
-    return samples;
   }
 }
 

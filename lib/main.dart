@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'models/audio_sample.dart';
 import 'widgets/input_selection_widget.dart';
-import 'widgets/amplitude_visualizer.dart';
-import 'widgets/debug_data_widget.dart';
+import 'widgets/fps_counter_widget.dart';
 import 'widgets/pitch_display_widget.dart';
 
 void main() {
@@ -69,45 +68,37 @@ class _AudioVisualizerPageState extends State<AudioVisualizerPage> {
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         title: const Text('Mobile Rock Hero'),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          children: [
-            // Input selection widget (encapsulated, manages its own state)
-            InputSelectionWidget(
-              onStreamChanged: _onStreamChanged,
-            ),
-            const SizedBox(height: 16),
+      body: Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              children: [
+                // Record button
+                InputSelectionWidget(
+                  onStreamChanged: _onStreamChanged,
+                ),
+                const SizedBox(height: 16),
             // Pitch detection display
-            if (_audioStream != null)
-              PitchDisplayWidget(
-                audioStream: _audioStream!,
-              ),
-            if (_audioStream != null) const SizedBox(height: 16),
-            // Amplitude visualization
             Expanded(
-              flex: 2,
               child: _audioStream != null
-                  ? AmplitudeVisualizer(
+                  ? PitchDisplayWidget(
                       audioStream: _audioStream!,
-                      height: 200,
                     )
                   : const Center(
-                      child: Text('Select microphone and start to begin'),
+                      child: Text('Press "Start Recording" to begin'),
                     ),
             ),
-            const SizedBox(height: 16),
-            // Live debug data
-            Expanded(
-              flex: 1,
-              child: _audioStream != null
-                  ? DebugDataWidget(
-                      audioStream: _audioStream!,
-                    )
-                  : const SizedBox.shrink(),
+              ],
             ),
-          ],
-        ),
+          ),
+          // FPS counter at bottom left
+          Positioned(
+            left: 16,
+            bottom: 16,
+            child: const FpsCounterWidget(),
+          ),
+        ],
       ),
     );
   }

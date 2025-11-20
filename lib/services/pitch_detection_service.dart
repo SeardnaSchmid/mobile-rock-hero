@@ -25,8 +25,8 @@ class PitchDetectionService {
   static const int bytesPerSample = 2; // PCM16 = 2 bytes per sample
   static const int requiredBytes = defaultBufferSize * bytesPerSample; // 4096 bytes
 
-  late final PitchDetector _pitchDetector;
-  final List<int> _audioBuffer = [];
+  late   final PitchDetector _pitchDetector;
+  final List<int> _bytesBuffer = []; // Buffer raw bytes instead of samples
   final StreamController<PitchDetectionResult> _resultController =
       StreamController<PitchDetectionResult>.broadcast();
 
@@ -44,17 +44,18 @@ class PitchDetectionService {
   /// Process an audio sample and detect pitch if enough data is buffered
   Future<void> processAudioSample(AudioSample sample) async {
     try {
-      // Add samples to buffer
-      _audioBuffer.addAll(sample.samples);
+      // Add raw bytes to buffer (no conversion needed!)
+      _bytesBuffer.addAll(sample.rawBytes);
 
       // Process chunks when we have enough data
-      while (_audioBuffer.length >= defaultBufferSize) {
+      // requiredBytes = 2048 samples * 2 bytes = 4096 bytes
+      while (_bytesBuffer.length >= requiredBytes) {
         // Extract chunk for processing
-        final chunk = _audioBuffer.sublist(0, defaultBufferSize);
-        _audioBuffer.removeRange(0, defaultBufferSize);
+        final chunk = _bytesBuffer.sublist(0, requiredBytes);
+        _bytesBuffer.removeRange(0, requiredBytes);
 
-        // Convert List<int> to Uint8List (PCM16 format)
-        final uint8List = _convertToUint8List(chunk);
+        // Use raw bytes directly - no conversion!
+        final uint8List = Uint8List.fromList(chunk);
 
         // Detect pitch
         final result = await _pitchDetector.getPitchFromIntBuffer(uint8List);
@@ -74,29 +75,15 @@ class PitchDetectionService {
     }
   }
 
-  /// Convert List of ints (16-bit PCM samples) to Uint8List (bytes)
-  /// Each int is converted to 2 bytes (little-endian)
-  Uint8List _convertToUint8List(List<int> samples) {
-    final bytes = Uint8List(samples.length * bytesPerSample);
-    final byteData = ByteData.view(bytes.buffer);
-
-    for (int i = 0; i < samples.length; i++) {
-      // Write as signed 16-bit little-endian
-      byteData.setInt16(i * bytesPerSample, samples[i], Endian.little);
-    }
-
-    return bytes;
-  }
-
   /// Clear the audio buffer
   void clearBuffer() {
-    _audioBuffer.clear();
+    _bytesBuffer.clear();
   }
 
   /// Dispose resources
   Future<void> dispose() async {
     await _resultController.close();
-    _audioBuffer.clear();
+    _bytesBuffer.clear();
   }
 }
 
